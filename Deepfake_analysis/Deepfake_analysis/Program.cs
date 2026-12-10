@@ -24,6 +24,10 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     ContentRootPath = isDevelopment ? null : AppContext.BaseDirectory,
 });
 
+// Секреты Docker Swarm: каждый секрет — файл в /run/secrets, имя файла — ключ настройки
+// (например, Jwt__Key заменяет Jwt:Key из appsettings.json). Вне Docker папки нет, и строка ничего не делает.
+builder.Configuration.AddKeyPerFile("/run/secrets", optional: true);
+
 // Add services to the container.
 
 var jwtSection = builder.Configuration.GetSection("Jwt");
@@ -48,8 +52,11 @@ builder.Services.AddScoped<IReportService, ReportService>();
 // Модели и фоновый расчёт: по одному экземпляру на всё приложение.
 builder.Services.Configure<ModelOptions>(builder.Configuration.GetSection("Models"));
 builder.Services.AddSingleton<ModelRegistry>();
-builder.Services.AddSingleton<AnalysisQueue>();
+builder.Services.AddSingleton<AnalysisSignal>();
 builder.Services.AddHostedService<AnalysisWorker>();
+
+// Проверка готовности для оркестратора: GET /health отвечает 200, если файлы моделей на месте, иначе 503.
+builder.Services.AddHealthChecks().AddCheck<ModelFilesHealthCheck>("models");
 
 // SOAP-сервис: второй интерфейс к тем же сервисам. HttpContextAccessor нужен ему, чтобы проверить токен вызывающего.
 builder.Services.AddSoapCore();
@@ -96,7 +103,7 @@ var app = builder.Build();
 // При первом запуске создаёт файл базы с таблицами и заполняет начальными данными.
 using (var scope = app.Services.CreateScope())
 {
-    await DbInitializer.InitializeAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    await DbInitializer.InitializeAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), connection.DataSource + "-lock");
 }
 
 // Configure the HTTP request pipeline.
@@ -121,5 +128,6 @@ app.UseAuthorization();
     SoapSerializer.DataContractSerializer);
 
 app.MapControllers();
+app.MapHealthChecks("/health");
 
 app.Run();

@@ -1,0 +1,87 @@
+# Стек Docker Swarm: docker stack deploy -c docker-stack.yml deepfake (из папки deploy, см. deploy.ps1).
+# Два сервиса в общей внутренней сети: api (REST + SOAP + нейросети) и web (клиент + nginx).
+# Снаружи два входа: 8081 — сайт для людей (nginx), 8082 — API напрямую для других систем (например, 1С по SOAP),
+# чтобы они не зависели от веб-сервера.
+
+services:
+  api:
+    image: deepfake-api:${TAG:-latest}
+    ports:
+      # Порт публикуется через ingress Swarm: запрос на 8082 попадает к любой из копий API.
+      - "8082:8080"
+    environment:
+      # Потоков на расчёт нейросети — столько же, сколько процессоров выделено контейнеру.
+      Models__Threads: "4"
+    volumes:
+      # Общий том: обе копии работают с одной базой SQLite. Это возможно на одном узле (одна машина);
+      # для нескольких узлов базу нужно вынести в сетевую СУБД (например, PostgreSQL).
+      - data:/app/data
+    secrets:
+      # Ключ подписи JWT не хранится ни в образе, ни в appsettings.json:
+      # Swarm кладёт его в файл /run/secrets/Jwt__Key только внутри контейнера.
+      - source: jwt_key
+        target: Jwt__Key
+    networks:
+      - backend
+    healthcheck:
+      # В образе нет curl, поэтому HTTP-запрос к /health отправляется средствами bash.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+    deploy:
+      # Две копии: если одна упадёт, вторая продолжит обслуживать запросы, пока Swarm поднимает замену.
+      # Анализ не посчитается дважды: очередь — таблица в общей базе, и каждый анализ забирает
+      # ровно одна копия (см. AnalysisWorker). Ключ JWT у копий общий — из секрета.
+      replicas: 2
+      resources:
+        limits:
+          cpus: "4"
+          memory: 3G
+      restart_policy:
+        condition: any
+        delay: 5s
+      update_config:
+        # Обновление по одной копии: сначала запускается новая, потом останавливается старая,
+        # а вторая копия всё это время работает — API не прерывается.
+        parallelism: 1
+        delay: 10s
+        order: start-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        order: start-first
+
+  web:
+    image: deepfake-web:${TAG:-latest}
+    ports:
+      - "8081:80"
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      # Одна копия: сайт — только интерфейс для людей. Внешние системы работают с API напрямую (порт 8082),
+      # поэтому падение веб-сервера их не затрагивает. Клиент не хранит состояния, и при нагрузке
+      # копий можно добавить одной командой: docker service scale deepfake_web=3.
+      replicas: 1
+      restart_policy:
+        condition: any
+      update_config:
+        order: start-first
+        failure_action: rollback
+
+networks:
+  backend:
+    driver: overlay
+
+volumes:
+  data:
+
+secrets:
+  jwt_key:
+    file: ./secrets/jwt_key.txt

@@ -15,7 +15,7 @@ namespace Deepfake_analysis.Services
         Task DeleteAsync(int id);
     }
 
-    public class AnalysisService(AppDbContext db, AnalysisQueue queue, ModelRegistry models) : IAnalysisService
+    public class AnalysisService(AppDbContext db, AnalysisSignal signal, ModelRegistry models) : IAnalysisService
     {
         public Task<List<AnalysisResult>> GetAllAsync(int? imageId, int? detectorId, Verdict? verdict, AnalysisStatus? status) =>
             db.Analyses
@@ -50,7 +50,8 @@ namespace Deepfake_analysis.Services
             db.Analyses.Add(analysis);
             await db.SaveChangesAsync();
 
-            queue.Enqueue(analysis.Id);
+            // Анализ уже в очереди — это запись Queued в базе. Сигнал лишь будит обработчик этой копии сервера сразу.
+            signal.Notify();
             return analysis;
         }
 
@@ -85,7 +86,15 @@ namespace Deepfake_analysis.Services
                 throw new ConflictException("Анализ сейчас выполняется. Дождитесь окончания и удалите его.");
 
             db.Analyses.Remove(analysis);
-            await db.SaveChangesAsync();
+            try
+            {
+                await db.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // Между чтением и удалением анализ успели взять в расчёт (см. метку версии в AppDbContext).
+                throw new ConflictException("Анализ только что начал выполняться. Дождитесь окончания и удалите его.");
+            }
         }
     }
 }

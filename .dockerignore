@@ -1,0 +1,22 @@
+# Что не отправляется в Docker при сборке образов: только лишнее и то, чего в образе быть не должно.
+**/bin/
+**/obj/
+**/.vs/
+**/node_modules/
+**/.angular/
+**/dist/
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.db-lock
+.git/
+publish/
+postman/
+deploy/secrets/
+
+# Из папки обучения в образ нужны только четыре готовые модели — без датасетов, признаков и промежуточных весов.
+training/
+!training/checkpoints/efficientnet_b3/efficientnet_b3.torchscript.pt
+!training/checkpoints/resnet50/resnet50.torchscript.pt
+!training/checkpoints/resnet50_catboost/resnet50_features.torchscript.pt
+!training/checkpoints/resnet50_catboost/resnet50_catboost.onnx

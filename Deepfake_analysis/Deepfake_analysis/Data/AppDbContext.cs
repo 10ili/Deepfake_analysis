@@ -66,6 +66,11 @@ namespace Deepfake_analysis.Data
                 analysis.Property(a => a.CriticalRegion).HasConversion<string>().HasMaxLength(20);
                 analysis.Property(a => a.AnomalyType).HasConversion<string>().HasMaxLength(30);
 
+                // Метка версии: при сохранении EF Core добавляет к UPDATE условие «StartedAt не изменилось».
+                // Если анализ, сочтя брошенным, забрала другая копия сервера, время начала уже другое —
+                // сохранение не пройдёт, и устаревший результат не затрёт новый.
+                analysis.Property(a => a.StartedAt).IsConcurrencyToken();
+
                 // Удалили картинку — удалились и её анализы.
                 analysis.HasOne<ImageRecord>().WithMany().HasForeignKey(a => a.ImageId).OnDelete(DeleteBehavior.Cascade);
                 // Детектор с анализами удалить нельзя: база не даст, а сервис заранее ответит 409.

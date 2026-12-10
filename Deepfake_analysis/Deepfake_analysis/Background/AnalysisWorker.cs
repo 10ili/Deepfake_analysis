@@ -8,22 +8,46 @@ namespace Deepfake_analysis.Background
     /// <summary>
     /// Фоновая служба: работает всё время, пока запущен сервер, берёт анализы из очереди и прогоняет
     /// картинку через модель. Анализы считаются строго по одному — нейросеть и так занимает весь процессор.
+    /// <para>
+    /// Очередь — таблица анализов в общей базе. Копий сервера может быть несколько (Docker Swarm), и каждая
+    /// забирает анализы сама — шаблон «конкурирующие потребители»: кто первым взял анализ, тот его и считает.
+    /// </para>
     /// </summary>
     public sealed class AnalysisWorker(
-        AnalysisQueue queue,
+        AnalysisSignal signal,
         IServiceScopeFactory scopeFactory,
         ModelRegistry models,
         ILogger<AnalysisWorker> logger) : BackgroundService
     {
+        /// <summary>
+        /// Как часто заглядывать в базу без сигнала. Сигнал приходит только от своей копии сервера,
+        /// а анализы, принятые другой копией, этот обработчик находит при такой проверке.
+        /// </summary>
+        private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
+
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            await RequeueUnfinishedAsync(stoppingToken);
-
-            await foreach (var analysisId in queue.ReadAllAsync(stoppingToken))
+            while (!stoppingToken.IsCancellationRequested)
             {
+                int? analysisId = null;
                 try
                 {
-                    await ProcessAsync(analysisId);
+                    analysisId = await TakeNextAsync(stoppingToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogError(ex, "Не удалось прочитать очередь анализов");
+                }
+
+                if (analysisId == null)
+                {
+                    await signal.WaitAsync(PollInterval, stoppingToken);
+                    continue;
+                }
+
+                try
+                {
+                    await ProcessAsync(analysisId.Value);
                 }
                 catch (Exception ex)
                 {
@@ -34,28 +58,45 @@ namespace Deepfake_analysis.Background
         }
 
         /// <summary>
-        /// После перезапуска сервера очередь в памяти пуста, а в базе могли остаться анализы,
-        /// которые ждали или считались в момент выключения. Возвращаем их в очередь.
+        /// Забирает себе следующий анализ: ждущий в очереди или брошенный упавшей копией сервера.
+        /// Возвращает его номер или null, если работы нет.
         /// </summary>
-        private async Task RequeueUnfinishedAsync(CancellationToken cancellationToken)
+        private async Task<int?> TakeNextAsync(CancellationToken cancellationToken)
         {
             using var scope = scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var now = DateTime.UtcNow;
 
-            var unfinished = await db.Analyses
-                .Where(a => a.Status == AnalysisStatus.Queued || a.Status == AnalysisStatus.Running)
+            var candidates = await db.Analyses
+                .Where(AnalysisResult.CanBeTaken(now))
                 .OrderBy(a => a.Id)
+                .Select(a => new { a.Id, a.Status })
+                .Take(10)
                 .ToListAsync(cancellationToken);
 
-            foreach (var analysis in unfinished)
-                analysis.Requeue();
-            await db.SaveChangesAsync(cancellationToken);
+            foreach (var candidate in candidates)
+            {
+                // Захват одной командой SQL: UPDATE ... SET Status = 'Running' WHERE Id = ... AND <анализ ещё можно взять>.
+                // База выполняет такие команды по одной, поэтому если другая копия успела раньше,
+                // условие уже ложно и обновится 0 строк — анализ достанется только одной копии.
+                var taken = await db.Analyses
+                    .Where(a => a.Id == candidate.Id)
+                    .Where(AnalysisResult.CanBeTaken(now))
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(a => a.Status, AnalysisStatus.Running)
+                        .SetProperty(a => a.StartedAt, (DateTime?)now), cancellationToken);
 
-            foreach (var analysis in unfinished)
-                queue.Enqueue(analysis.Id);
+                if (taken == 1)
+                {
+                    if (candidate.Status == AnalysisStatus.Running)
+                        logger.LogWarning("Анализ {AnalysisId} был брошен другой копией сервера — расчёт начат заново", candidate.Id);
+                    else
+                        logger.LogInformation("Анализ {AnalysisId} взят в расчёт", candidate.Id);
+                    return candidate.Id;
+                }
+            }
 
-            if (unfinished.Count > 0)
-                logger.LogInformation("В очередь возвращено незавершённых анализов: {Count}", unfinished.Count);
+            return null;
         }
 
         private async Task ProcessAsync(int analysisId)
@@ -65,22 +106,20 @@ namespace Deepfake_analysis.Background
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
             var analysis = await db.Analyses.FindAsync(analysisId);
-            if (analysis == null || analysis.Status != AnalysisStatus.Queued)
-                return;   // анализ успели удалить, пока он ждал в очереди
+            if (analysis == null)
+                return;   // анализ успели удалить
 
             var detector = await db.Detectors.FindAsync(analysis.DetectorId);
             var content = await db.ImageFiles
                 .Where(f => f.ImageId == analysis.ImageId)
                 .Select(f => f.Content)
                 .FirstOrDefaultAsync();
-            if (detector == null || content == null)
-                return;
-
-            analysis.Start();
-            await db.SaveChangesAsync();
 
             try
             {
+                if (detector == null || content == null)
+                    throw new InvalidOperationException("Не найдены детектор или файл изображения.");
+
                 // Расчёт занимает до ~15 секунд процессорного времени — выносим его в отдельный поток.
                 var result = await Task.Run(() =>
                 {
@@ -111,9 +150,15 @@ namespace Deepfake_analysis.Background
             {
                 await db.SaveChangesAsync();
             }
+            catch (DbUpdateConcurrencyException)
+            {
+                // Время начала расчёта — метка версии (см. AppDbContext): если она в базе уже другая,
+                // анализ удалили или его, сочтя брошенным, забрала другая копия. Результат этой копии отбрасывается.
+                logger.LogInformation("Анализ {AnalysisId} удалён или пересчитывается другой копией сервера, результат отброшен", analysis.Id);
+            }
             catch (DbUpdateException)
             {
-                // Анализ или картинку удалили, пока шёл расчёт, — сохранять результат некуда.
+                // Картинку удалили, пока шёл расчёт, — сохранять результат некуда.
                 logger.LogInformation("Анализ {AnalysisId} удалён во время расчёта, результат отброшен", analysis.Id);
             }
         }

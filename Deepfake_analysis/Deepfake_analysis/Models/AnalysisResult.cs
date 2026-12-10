@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using Deepfake_analysis.Detection;
 
 namespace Deepfake_analysis.Models
@@ -10,6 +11,12 @@ namespace Deepfake_analysis.Models
     /// </summary>
     public class AnalysisResult
     {
+        /// <summary>
+        /// Срок, после которого выполняющийся анализ считается брошенным: копия сервера, которая его взяла,
+        /// упала или была выключена. Обычный расчёт идёт 1–20 секунд, поэтому запас многократный.
+        /// </summary>
+        public static readonly TimeSpan AbandonedAfter = TimeSpan.FromMinutes(2);
+
         public int Id { get; set; }
         public int ImageId { get; private set; }
         public int DetectorId { get; private set; }
@@ -47,13 +54,16 @@ namespace Deepfake_analysis.Models
         public static AnalysisResult Queue(ImageRecord image, Detector detector) =>
             new() { ImageId = image.Id, DetectorId = detector.Id };
 
-        public void Start()
+        /// <summary>
+        /// Какие анализы можно взять в расчёт: ждущие в очереди и брошенные (выполняются дольше <see cref="AbandonedAfter"/>).
+        /// Условие записано выражением, чтобы EF Core перевёл его в SQL: по нему обработчик и выбирает анализы,
+        /// и атомарно забирает их себе (см. AnalysisWorker) — так две копии сервера не возьмут один анализ.
+        /// </summary>
+        public static Expression<Func<AnalysisResult, bool>> CanBeTaken(DateTime now)
         {
-            if (Status != AnalysisStatus.Queued)
-                throw new InvalidOperationException($"Запустить можно только анализ в очереди, а этот в состоянии {Status}.");
-
-            Status = AnalysisStatus.Running;
-            StartedAt = DateTime.UtcNow;
+            var abandonedBefore = now - AbandonedAfter;
+            return a => a.Status == AnalysisStatus.Queued ||
+                        (a.Status == AnalysisStatus.Running && a.StartedAt < abandonedBefore);
         }
 
         /// <summary>Записывает ответ модели и выносит вердикт по порогу детектора.</summary>
@@ -81,18 +91,6 @@ namespace Deepfake_analysis.Models
             Status = AnalysisStatus.Failed;
             Error = error;
             CompletedAt = DateTime.UtcNow;
-        }
-
-        /// <summary>
-        /// Возвращает в очередь анализ, который не успел досчитаться (например, сервер выключили посреди расчёта).
-        /// </summary>
-        public void Requeue()
-        {
-            if (Status != AnalysisStatus.Running)
-                return;
-
-            Status = AnalysisStatus.Queued;
-            StartedAt = null;
         }
 
         /// <summary>Выносит вердикт заново — например, когда у детектора поменяли порог.</summary>

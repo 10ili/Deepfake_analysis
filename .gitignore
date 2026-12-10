@@ -491,6 +491,10 @@ training/README.md
 *.db
 *.db-shm
 *.db-wal
+*.db-lock
 
 # Текст задания — локальный файл, в репозиторий не попадает
 /ТЗ.txt
+
+# Секреты Docker Swarm (ключ JWT) создаёт deploy/deploy.ps1, в репозиторий они не попадают
+deploy/secrets/

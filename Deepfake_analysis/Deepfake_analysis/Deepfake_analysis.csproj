@@ -17,13 +17,26 @@
     <PackageReference Include="SoapCore" Version="1.2.1.18" />
     <!-- Нейросети. Версии связаны: TorchSharp 0.107.0 собран под libtorch 2.10.0. -->
     <PackageReference Include="TorchSharp" Version="0.107.0" />
-    <!-- Только сборка для Windows (~80 МБ); пакет TorchSharp-cpu тянул бы ещё Linux и macOS. -->
-    <PackageReference Include="libtorch-cpu-win-x64" Version="2.10.0" />
     <!-- Чтение картинок и операции тепловой карты. -->
     <PackageReference Include="OpenCvSharp4" Version="4.13.0.20260627" />
-    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260627" />
-    <!-- Модель CatBoost в формате ONNX. -->
+    <!-- Модель CatBoost в формате ONNX (библиотеки для Windows и Linux уже внутри пакета). -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.31.0" />
+  </ItemGroup>
+
+  <!--
+    Нативные библиотеки libtorch и OpenCV — свои для каждой операционной системы.
+    Берётся только нужная: пакеты на все системы сразу весили бы в несколько раз больше.
+    Linux — при сборке с -r linux-x64 (образ Docker), во всех остальных случаях — Windows.
+  -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'linux-x64'">
+    <PackageReference Include="libtorch-cpu-linux-x64" Version="2.10.0" />
+    <!-- Вариант slim — без графического интерфейса OpenCV (GTK, X11): серверу окна не нужны, а образ меньше. -->
+    <PackageReference Include="OpenCvSharp4.official.runtime.linux-x64.slim" Version="4.13.0.20260627" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(RuntimeIdentifier)' != 'linux-x64'">
+    <PackageReference Include="libtorch-cpu-win-x64" Version="2.10.0" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260627" />
   </ItemGroup>
 
   <!--
@@ -42,8 +55,12 @@
     <ModelFile Include="$(CheckpointsDir)resnet50_catboost\resnet50_catboost.onnx" />
   </ItemGroup>
 
-  <!-- Выполняется при публикации: добавляет модели к списку файлов, которые попадут в папку публикации. -->
-  <Target Name="PublishModels" AfterTargets="ComputeResolvedFilesToPublishList">
+  <!--
+    Выполняется при публикации: добавляет модели к списку файлов, которые попадут в папку публикации.
+    Образ Docker отключает это (-p:IncludeModelsInPublish=false) и копирует модели отдельным слоем.
+  -->
+  <Target Name="PublishModels" AfterTargets="ComputeResolvedFilesToPublishList"
+          Condition="'$(IncludeModelsInPublish)' != 'false'">
     <Warning Condition="!Exists('%(ModelFile.FullPath)')"
              Text="Файл модели не найден и не попадёт в публикацию: %(ModelFile.FullPath)" />
     <ItemGroup>
