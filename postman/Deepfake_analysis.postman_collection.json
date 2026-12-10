@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "f37099a6-201b-4665-bc96-317d9d918d13",
     "name": "Deepfake analysis API",
-    "description": "Запросы для проверки Web API распознавания сгенерированных изображений.\n\nТокены получаются автоматически перед первым запросом и хранятся в переменных коллекции. Коллекцию можно запустить целиком (Run collection): запросы идут в нужном порядке, а запрос «Дождаться результата» сам повторяется, пока фоновый анализ не завершится.\n\nДля загрузки файлов укажите папку с коллекцией как рабочую: Settings → General → Working directory (картинки лежат в подпапке images).",
+    "description": "Запросы для проверки Web API распознавания сгенерированных изображений: REST (папки 1–6, 8) и SOAP (папка 7).\n\nТокены получаются автоматически перед первым запросом и хранятся в переменных коллекции. Коллекцию можно запустить целиком (Run collection): запросы идут в нужном порядке, а запрос «Дождаться результата» сам повторяется, пока фоновый анализ не завершится.\n\nДля загрузки файлов укажите папку с коллекцией как рабочую: Settings → General → Working directory (картинки лежат в подпапке images).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -89,6 +89,18 @@
     {
       "key": "waitAttempts",
       "value": "0"
+    },
+    {
+      "key": "soapToken",
+      "value": ""
+    },
+    {
+      "key": "soapImageId",
+      "value": ""
+    },
+    {
+      "key": "soapAnalysisId",
+      "value": ""
     }
   ],
   "item": [
@@ -2314,7 +2326,783 @@
       ]
     },
     {
-      "name": "7. Удаление",
+      "name": "7. SOAP",
+      "description": "Тот же сервис через SOAP: XML-сообщения в конверте Envelope/Body, описание операций в WSDL (первый запрос). Операции вызывают те же сервисы, что и REST, поэтому данные общие. Ошибки приходят как SOAP Fault с кодом s:Client.* (ошибка запроса) или s:Server.* (сбой сервера).",
+      "item": [
+        {
+          "name": "WSDL — описание сервиса",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Код ответа 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"WSDL описывает все операции\", function () {",
+                  "    const wsdl = pm.response.text();",
+                  "    pm.expect(wsdl).to.include(\"wsdl:definitions\");",
+                  "    [\"Login\", \"GetDetectors\", \"UploadImage\", \"StartAnalysis\", \"GetAnalysis\", \"GetHeatmap\", \"GetDetectorStatistics\"]",
+                  "        .forEach(function (op) { pm.expect(wsdl).to.include(\"<wsdl:operation name=\\\"\" + op + \"\\\"\"); });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis?wsdl",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ],
+              "query": [
+                {
+                  "key": "wsdl",
+                  "value": null
+                }
+              ]
+            },
+            "description": "WSDL — машиночитаемое описание SOAP-сервиса: операции, их параметры и XSD-схемы сообщений. По нему клиентские программы генерируют код для вызова сервиса."
+          },
+          "response": []
+        },
+        {
+          "name": "Вход администратора (Login)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test(\"Код ответа 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Выдан токен администратора\", function () {",
+                  "    pm.expect(soapValue(\"Role\")).to.eql(\"Admin\");",
+                  "    pm.expect(soapValue(\"Token\")).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "pm.collectionVariables.set(\"soapToken\", soapValue(\"Token\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/Login\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:Login>\n      <d:login>admin</d:login>\n      <d:password>admin123</d:password>\n    </d:Login>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            },
+            "description": "Тот же JWT, что выдаёт REST. Дальше он передаётся в HTTP-заголовке Authorization: Bearer."
+          },
+          "response": []
+        },
+        {
+          "name": "Неверный пароль → Fault",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "// Ошибка в SOAP приходит как Fault: по стандарту SOAP 1.1 с HTTP-кодом 500.",
+                  "pm.test(\"SOAP Fault Client.Unauthorized\", function () {",
+                  "    pm.response.to.have.status(500);",
+                  "    pm.expect(soapValue(\"faultcode\")).to.eql(\"s:Client.Unauthorized\");",
+                  "    pm.expect(soapValue(\"faultstring\")).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/Login\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:Login>\n      <d:login>admin</d:login>\n      <d:password>wrong-password</d:password>\n    </d:Login>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Активные детекторы (GetDetectors)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test(\"Код ответа 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Есть три обученные модели\", function () {",
+                  "    const text = pm.response.text();",
+                  "    [\"EfficientNetB3\", \"ResNet50\", \"ResNet50CatBoost\"]",
+                  "        .forEach(function (model) { pm.expect(text).to.include(\"<Model>\" + model + \"</Model>\"); });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/GetDetectors\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:GetDetectors>\n      <d:activeOnly>true</d:activeOnly>\n    </d:GetDetectors>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Загрузить изображение (UploadImage, base64)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test(\"Код ответа 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Изображение сохранено\", function () {",
+                  "    pm.expect(soapValue(\"FileName\")).to.eql(\"soap-sample.png\");",
+                  "    pm.expect(soapValue(\"Width\")).to.eql(\"64\");",
+                  "});",
+                  "pm.collectionVariables.set(\"soapImageId\", soapValue(\"Id\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{soapToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/UploadImage\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:UploadImage>\n      <d:fileName>soap-sample.png</d:fileName>\n      <d:content>iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAXklEQVR42u3PMQ0AIAwAsGninghu1CFnStCBhh37mtRAozJH5d2jQkBAQEBAQEBAQEBAQEBAQEBAQEBAQECgHVinRr3KUQICAgICAgICAgICAgICAgICAgICAgICbR8RcalL8NRJcAAAAABJRU5ErkJggg==</d:content>\n    </d:UploadImage>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            },
+            "description": "Файл передаётся внутри XML в кодировке base64 (тип xs:base64Binary в WSDL). Картинка 64×64 PNG."
+          },
+          "response": []
+        },
+        {
+          "name": "Загрузка обычным пользователем → Fault",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "// Ошибка в SOAP приходит как Fault: по стандарту SOAP 1.1 с HTTP-кодом 500.",
+                  "pm.test(\"SOAP Fault Client.Forbidden\", function () {",
+                  "    pm.response.to.have.status(500);",
+                  "    pm.expect(soapValue(\"faultcode\")).to.eql(\"s:Client.Forbidden\");",
+                  "    pm.expect(soapValue(\"faultstring\")).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{userToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/UploadImage\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:UploadImage>\n      <d:fileName>soap-sample.png</d:fileName>\n      <d:content>iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAXklEQVR42u3PMQ0AIAwAsGninghu1CFnStCBhh37mtRAozJH5d2jQkBAQEBAQEBAQEBAQEBAQEBAQEBAQECgHVinRr3KUQICAgICAgICAgICAgICAgICAgICAgICbR8RcalL8NRJcAAAAABJRU5ErkJggg==</d:content>\n    </d:UploadImage>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Запустить анализ EfficientNet-B3 (StartAnalysis)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test(\"Код ответа 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Поставлен в очередь\", function () {",
+                  "    pm.expect(soapValue(\"Status\")).to.eql(\"Queued\");",
+                  "});",
+                  "pm.collectionVariables.set(\"soapAnalysisId\", soapValue(\"Id\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{soapToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/StartAnalysis\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:StartAnalysis>\n      <d:imageId>{{soapImageId}}</d:imageId>\n      <d:detectorId>1</d:detectorId>\n    </d:StartAnalysis>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            },
+            "description": "Как и в REST, ответ приходит сразу: расчёт идёт в фоне."
+          },
+          "response": []
+        },
+        {
+          "name": "Дождаться результата (GetAnalysis)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test(\"Код ответа 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "// Пока анализ в очереди или считается, повторяем этот же запрос (при запуске всей коллекции).",
+                  "const status = soapValue(\"Status\");",
+                  "const attempts = Number(pm.collectionVariables.get(\"waitAttempts\") || 0);",
+                  "",
+                  "if ((status === \"Queued\" || status === \"Running\") && attempts < 90) {",
+                  "    pm.collectionVariables.set(\"waitAttempts\", attempts + 1);",
+                  "    console.log(\"SOAP: анализ ещё в работе (\" + status + \"), попытка \" + (attempts + 1));",
+                  "    setTimeout(function () {}, 2000);",
+                  "    postman.setNextRequest(pm.info.requestName);",
+                  "} else {",
+                  "    pm.collectionVariables.set(\"waitAttempts\", 0);",
+                  "    pm.test(\"Анализ завершён, есть вердикт и заключение\", function () {",
+                  "        pm.expect(status).to.eql(\"Completed\");",
+                  "        pm.expect([\"Real\", \"Generated\"]).to.include(soapValue(\"Verdict\"));",
+                  "        pm.expect(soapValue(\"Conclusion\")).to.include(\"EfficientNet-B3\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/GetAnalysis\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:GetAnalysis>\n      <d:analysisId>{{soapAnalysisId}}</d:analysisId>\n    </d:GetAnalysis>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Тепловая карта (GetHeatmap)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test(\"Код ответа 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"В ответе PNG в base64\", function () {",
+                  "    // Любой PNG в base64 начинается с iVBORw0KGgo (сигнатура файла PNG).",
+                  "    pm.expect(soapValue(\"GetHeatmapResult\")).to.match(/^iVBORw0KGgo/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/GetHeatmap\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:GetHeatmap>\n      <d:analysisId>{{soapAnalysisId}}</d:analysisId>\n      <d:overlay>true</d:overlay>\n    </d:GetHeatmap>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Отчёт без токена → Fault",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "// Ошибка в SOAP приходит как Fault: по стандарту SOAP 1.1 с HTTP-кодом 500.",
+                  "pm.test(\"SOAP Fault Client.Unauthorized\", function () {",
+                  "    pm.response.to.have.status(500);",
+                  "    pm.expect(soapValue(\"faultcode\")).to.eql(\"s:Client.Unauthorized\");",
+                  "    pm.expect(soapValue(\"faultstring\")).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/GetDetectorStatistics\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:GetDetectorStatistics>\n    </d:GetDetectorStatistics>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Отчёт по детекторам (GetDetectorStatistics)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test(\"Код ответа 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Отчёт по всем детекторам\", function () {",
+                  "    const count = (pm.response.text().match(/<DetectorStatisticsInfo>/g) || []).length;",
+                  "    pm.expect(count).to.be.at.least(3);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{userToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/GetDetectorStatistics\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:GetDetectorStatistics>\n    </d:GetDetectorStatistics>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            },
+            "description": "Сводный отчёт доступен любому вошедшему пользователю — как и в REST."
+          },
+          "response": []
+        },
+        {
+          "name": "Несуществующий анализ → Fault",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function soapValue(tag) {",
+                  "    const m = pm.response.text().match(new RegExp(\"<\" + tag + \">([^<]*)</\" + tag + \">\"));",
+                  "    return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "// Ошибка в SOAP приходит как Fault: по стандарту SOAP 1.1 с HTTP-кодом 500.",
+                  "pm.test(\"SOAP Fault Client.NotFound\", function () {",
+                  "    pm.response.to.have.status(500);",
+                  "    pm.expect(soapValue(\"faultcode\")).to.eql(\"s:Client.NotFound\");",
+                  "    pm.expect(soapValue(\"faultstring\")).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/xml; charset=utf-8"
+              },
+              {
+                "key": "SOAPAction",
+                "value": "\"http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/GetAnalysis\""
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/soap/analysis",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "soap",
+                "analysis"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n               xmlns:d=\"http://deepfake-analysis.local/soap/v1\">\n  <soap:Body>\n    <d:GetAnalysis>\n      <d:analysisId>999999</d:analysisId>\n    </d:GetAnalysis>\n  </soap:Body>\n</soap:Envelope>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "8. Удаление",
       "description": "Удаление записей; изображение удаляется вместе с анализами и тепловыми картами.",
       "item": [
         {
@@ -2639,6 +3427,48 @@
                 "api",
                 "images",
                 "{{secondImageId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Удалить изображение, загруженное через SOAP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Код ответа 204\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/images/{{soapImageId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "images",
+                "{{soapImageId}}"
               ]
             }
           },

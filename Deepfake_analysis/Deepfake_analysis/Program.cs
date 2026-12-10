@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.ServiceModel.Channels;
 using System.Text;
 using System.Text.Json.Serialization;
 using Deepfake_analysis.Auth;
@@ -6,10 +7,12 @@ using Deepfake_analysis.Background;
 using Deepfake_analysis.Data;
 using Deepfake_analysis.Detection;
 using Deepfake_analysis.Services;
+using Deepfake_analysis.Soap;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using SoapCore;
 
 // Корень приложения — папка, где ищутся appsettings.json, модели (models/) и база deepfake.db.
 // При разработке (Visual Studio, dotnet run) это папка проекта. Релизный exe берёт свою собственную папку,
@@ -47,6 +50,11 @@ builder.Services.Configure<ModelOptions>(builder.Configuration.GetSection("Model
 builder.Services.AddSingleton<ModelRegistry>();
 builder.Services.AddSingleton<AnalysisQueue>();
 builder.Services.AddHostedService<AnalysisWorker>();
+
+// SOAP-сервис: второй интерфейс к тем же сервисам. HttpContextAccessor нужен ему, чтобы проверить токен вызывающего.
+builder.Services.AddSoapCore();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<IDeepfakeSoapService, DeepfakeSoapService>();
 
 // Ошибки сервисов (404, 400, 409, 503) превращаются в ответы в формате ProblemDetails.
 builder.Services.AddExceptionHandler<ServiceExceptionHandler>();
@@ -104,6 +112,13 @@ if (app.Environment.IsDevelopment())
 app.UseCors("Frontend");
 app.UseAuthentication();
 app.UseAuthorization();
+
+// SOAP 1.1 (как BasicHttpBinding в WCF): POST-запросы с XML-конвертом на /soap/analysis, описание — /soap/analysis?wsdl.
+// Регистрируется как маршрут (как MapControllers), поэтому токен из заголовка Authorization к этому моменту уже прочитан.
+// Приведение к IEndpointRouteBuilder выбирает вариант «маршрут» из двух одноимённых методов SoapCore.
+((IEndpointRouteBuilder)app).UseSoapEndpoint<IDeepfakeSoapService>("/soap/analysis",
+    new SoapEncoderOptions { MessageVersion = MessageVersion.Soap11 },
+    SoapSerializer.DataContractSerializer);
 
 app.MapControllers();
 

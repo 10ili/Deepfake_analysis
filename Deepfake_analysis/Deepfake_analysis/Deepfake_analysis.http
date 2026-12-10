@@ -150,3 +150,35 @@ Authorization: Bearer {{UserToken}}
 Accept: application/json
 
 ###
+
+### SOAP: описание сервиса (WSDL)
+GET {{Deepfake_analysis_HostAddress}}/soap/analysis?wsdl
+
+### SOAP: активные детекторы
+POST {{Deepfake_analysis_HostAddress}}/soap/analysis
+Content-Type: text/xml; charset=utf-8
+SOAPAction: "http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/GetDetectors"
+
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+               xmlns:d="http://deepfake-analysis.local/soap/v1">
+  <soap:Body>
+    <d:GetDetectors>
+      <d:activeOnly>true</d:activeOnly>
+    </d:GetDetectors>
+  </soap:Body>
+</soap:Envelope>
+
+### SOAP: отчёт по детекторам (с токеном, как в REST)
+POST {{Deepfake_analysis_HostAddress}}/soap/analysis
+Content-Type: text/xml; charset=utf-8
+SOAPAction: "http://deepfake-analysis.local/soap/v1/DeepfakeAnalysisService/GetDetectorStatistics"
+Authorization: Bearer {{UserToken}}
+
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+               xmlns:d="http://deepfake-analysis.local/soap/v1">
+  <soap:Body>
+    <d:GetDetectorStatistics />
+  </soap:Body>
+</soap:Envelope>
+
+###
